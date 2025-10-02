@@ -1,0 +1,61 @@
+name: docker
+
+on:
+  pull_request:
+    branches: [ "**" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+  GO_VERSION: '1.25.1'
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build locally (no push), load image for Trivy image scan
+      - name: Docker Build 
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=pr-${{ github.event.pull_request.number }}
+            COMMIT=${{ github.sha }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: torvyn:pr-${{ github.event.pull_request.number }}
+      # Image scan
+      - name: Trivy Image scan
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: torvyn:pr-${{ github.event.pull_request.number }}
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          scanners: 'vuln,secret,misconfig'
+          ignore-unfixed: true
+          exit-code: '1'
+      # Dockle scan
+      - name: Run dockle
+        uses: goodwithtech/dockle-action@main
+        with:
+          image: torvyn:pr-${{ github.event.pull_request.number }}
+          format: 'list'
+          exit-code: '1'
+          exit-level: 'warn'
+          ignore: 'CIS-DI-0001,DKL-DI-0006'
