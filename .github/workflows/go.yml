@@ -1,4 +1,4 @@
-name: Go
+name: go
 
 on:
   pull_request:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go-build-test:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -32,6 +32,23 @@ jobs:
       - name: Build
         run: go build -trimpath ./...
 
+  unittest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.1'
+          cache: true
+
+      - name: Verify module files
+        run: |
+          go mod download
+          go mod verify
+
       - name: Unit tests
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
@@ -41,15 +58,15 @@ jobs:
           name: coverage
           path: coverage.out
 
-  trivy-go-scan:
+  trivy:
     runs-on: ubuntu-latest
-    needs: go-build-test
+    needs: build
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       # Filesystem scan: deps, OS libs, misconfig, secrets
-      - name: Trivy FS scan (fail only on HIGH/CRITICAL)
+      - name: Trivy scan
         uses: aquasecurity/trivy-action@0.33.1
         with:
           scan-type: 'fs'
