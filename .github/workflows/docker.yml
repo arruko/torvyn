@@ -1,4 +1,4 @@
-name: Docker Build & Scan
+name: docker
 
 on:
   pull_request:
@@ -48,7 +48,7 @@ jobs:
 
       # Repo/Dockerfile scan (vulns + misconfig + secrets)
       - name: Trivy FS scan (fail only on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@0.33.1
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -61,7 +61,7 @@ jobs:
 
       # Image scan
       - name: Trivy Image scan (fail only on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@0.33.1
         with:
           image-ref: torvyn:pr-${{ github.event.pull_request.number }}
           hide-progress: true
@@ -111,11 +111,12 @@ jobs:
 
       # Scan the pushed image by digest (reliable) and fail only on HIGH/CRITICAL
       - name: Trivy Image scan (by digest)
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@0.33.1
         with:
           image-ref: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          hide-progress: true
           format: 'table'
           severity: 'CRITICAL,HIGH'
+          vuln-type: 'os,library'
+          scanners: 'vuln,secret,misconfig'
           ignore-unfixed: true
           exit-code: '1'

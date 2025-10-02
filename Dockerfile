@@ -1,7 +1,9 @@
+# syntax=docker/dockerfile:1.7
+
 ############################
 # 1) Dependencies cache
 ############################
-ARG GO_VERSION=1.25
+ARG GO_VERSION=1.25.1
 FROM golang:${GO_VERSION}-alpine AS deps
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
@@ -9,6 +11,8 @@ COPY go.mod go.sum ./
 # Cache modules for faster builds
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download && go mod verify
+# Ensure the mod cache directory exists even if there are no deps
+RUN mkdir -p /go/pkg/mod
 
 ############################
 # 2) Build (static binary)
@@ -16,6 +20,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM golang:${GO_VERSION}-alpine AS build
 WORKDIR /src
 RUN apk add --no-cache build-base ca-certificates
+# Copy (possibly empty) module cache from deps to avoid copy errors
 COPY --from=deps /go/pkg/mod /go/pkg/mod
 COPY . .
 
@@ -23,9 +28,8 @@ COPY . .
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE
-
-# Static build (no CGO) + clean paths
 ENV CGO_ENABLED=0
+
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath \
