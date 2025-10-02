@@ -1,0 +1,63 @@
+name: Go PR CI
+
+on:
+  pull_request:
+    branches: [ "**" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-pr-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  go-build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.1'
+          cache: true
+
+      - name: Verify module files
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Build
+        run: go build -trimpath ./...
+
+      - name: Unit tests
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: Upload coverage (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  trivy-go-scan:
+    runs-on: ubuntu-latest
+    needs: go-build-test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Filesystem scan: deps, OS libs, misconfig, secrets
+      - name: Trivy FS scan (fail only on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          hide-progress: true
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          vuln-type: 'os,library'
+          scanners: 'vuln,secret,misconfig'
+          ignore-unfixed: true
+          exit-code: '1'
