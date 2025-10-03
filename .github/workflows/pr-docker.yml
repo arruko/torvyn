@@ -101,7 +101,7 @@ jobs:
         id: hashes
         run: |
           APP_HASH=$(docker run --rm temp-build cat /out/${{ env.APP_NAME }}.sha256)
-          HEALTHCHECK_HASH=$(docker run --rm temp-healthcheck cat /healthcheck.sha256)
+          HEALTHCHECK_HASH=$(docker run --rm temp-healthcheck cat /healthcheck/healthcheck.sha256)
           echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
           echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
           echo "✓ Binary hash: $APP_HASH"
@@ -487,73 +487,4 @@ jobs:
             
             The Docker build for this PR has failed at the **${results.lint === 'failure' ? 'lint' : 'build'}** stage.
             
-            [View workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            
-            ### Pipeline Status
-            | Stage | Status |
-            |-------|--------|
-            | Lint | ${getIcon(results.lint)} ${results.lint} |
-            | Build | ${getIcon(results.build)} ${results.build} |
-            
-            Please fix the errors and push a new commit.`;
-            } else {
-              const sizeAmd64 = '${{ needs.build.outputs.size-amd64 }}';
-              const sizeArm64 = '${{ needs.build.outputs.size-arm64 }}';
-              const appHash = '${{ needs.build.outputs.app-hash }}';
-              const healthHash = '${{ needs.build.outputs.healthcheck-hash }}';
-              
-              comment = `## ${allPassed ? '✅' : '⚠️'} Docker Build Results
-            
-            **Image:** \`${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}\`
-            **Platforms:** \`linux/amd64\`, \`linux/arm64\`
-            **Commit:** \`${{ github.sha }}\`
-            
-            ### 📦 Image Sizes
-            | Platform | Size |
-            |----------|------|
-            | AMD64 | ${sizeAmd64} MB |
-            | ARM64 | ${sizeArm64} MB |
-            
-            ### 🔐 Binary Hashes (SHA-256)
-            - **App:** \`${appHash}\`
-            - **Healthcheck:** \`${healthHash}\`
-            
-            ### 🔍 Pipeline Status
-            | Stage | Status | Duration |
-            |-------|--------|----------|
-            | Lint | ${getIcon(results.lint)} ${results.lint} | ~5min |
-            | Build | ${getIcon(results.build)} ${results.build} | ~45min |
-            | Test | ${getIcon(results.test)} ${results.test} | ~10min |
-            | Trivy | ${getIcon(results.trivy)} ${results.trivy} | ~10min |
-            | Dockle | ${getIcon(results.dockle)} ${results.dockle} | ~5min |
-            | Grype | ${getIcon(results.grype)} ${results.grype} | ~10min |
-            | SBOM | ${getIcon(results.sbom)} ${results.sbom} | ~10min |
-            
-            ${!allPassed ? '\n⚠️ **Warning:** Some checks failed or were skipped. Review the logs before merging.\n' : ''}
-            
-            <details>
-            <summary>📊 Build Details</summary>
-            
-            **Configuration:**
-            - GO_VERSION: ${{ env.GO_VERSION }}
-            - VERSION: pr-${{ github.event.pull_request.number }}
-            - BRANCH: ${{ github.head_ref }}
-            - PLATFORMS: ${{ env.PLATFORMS }}
-            
-            **Parallel execution:**
-            - Test, Trivy, Dockle, Grype, and SBOM ran in parallel after build
-            - Total time saved: ~30-40 minutes vs sequential execution
-            
-            [View full workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            </details>
-            
-            ---
-            💡 Download the multi-platform image from the artifacts tab to test locally.`;
-            }
-            
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: comment
-            });
+            [View workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/$
