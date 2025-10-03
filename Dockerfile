@@ -110,11 +110,11 @@ func main() {
 EOF
 
 ENV CGO_ENABLED=0
-RUN go build -ldflags="-s -w" -o /healthcheck main.go
+RUN go build -ldflags="-s -w" -o healthcheck main.go
 
 # Calculate healthcheck binary hash
 RUN set -eo pipefail && \
-    sha256sum /healthcheck | awk '{print $1}' > /healthcheck.sha256
+    sha256sum healthcheck | awk '{print $1}' > healthcheck.sha256
 
 ############################
 # 4) Minimal runtime
@@ -151,7 +151,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 
 # Copy healthcheck binary
-COPY --from=healthcheck-builder /healthcheck /healthcheck
+COPY --from=healthcheck-builder /healthcheck/healthcheck /healthcheck
 
 # Copy main binary
 COPY --from=build /out/${APP_NAME} /${APP_NAME}
