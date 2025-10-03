@@ -24,7 +24,13 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -34,6 +40,14 @@ jobs:
           dockerfile: Dockerfile
           failure-threshold: error
           ignore: DL3018
+
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
 
   # Job 2: Build (depends on lint passing)
   build:
@@ -45,7 +59,12 @@ jobs:
       healthcheck-hash: ${{ steps.calculate_hashes.outputs.healthcheck_hash }}
       size-amd64: ${{ steps.sizes.outputs.size_amd64_mb }}
       size-arm64: ${{ steps.sizes.outputs.size_arm64_mb }}
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -219,6 +238,14 @@ jobs:
             exit 1
           fi
 
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
+
   # Job 3: Test (depends on build, runs in parallel with security and sbom)
   test:
     needs: build
@@ -226,7 +253,12 @@ jobs:
     timeout-minutes: 10
     outputs:
       smoke-test-passed: ${{ steps.smoke_test.outcome == 'success' }}
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -292,6 +324,14 @@ jobs:
           docker logs test-app
           docker stop test-app
 
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
+
   # Job 4: Trivy scan (depends on build, runs in parallel)
   trivy:
     needs: build
@@ -299,7 +339,12 @@ jobs:
     timeout-minutes: 10
     outputs:
       passed: ${{ steps.trivy_scan.outcome == 'success' }}
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -354,6 +399,14 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
+
   # Job 5: Dockle scan (depends on build, runs in parallel)
   dockle:
     needs: build
@@ -361,7 +414,12 @@ jobs:
     timeout-minutes: 5
     outputs:
       passed: ${{ steps.dockle_scan.outcome == 'success' }}
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -397,6 +455,14 @@ jobs:
           exit-level: 'warn'
           ignore: 'CIS-DI-0001,DKL-DI-0006'
 
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
+
   # Job 6: Grype scan (depends on build, runs in parallel)
   grype:
     needs: build
@@ -404,7 +470,12 @@ jobs:
     timeout-minutes: 10
     outputs:
       passed: ${{ steps.grype_scan.outcome == 'success' }}
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -438,12 +509,26 @@ jobs:
           fail-build: false
           severity-cutoff: high
 
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
+
   # Job 7: SBOM generation (depends on build, runs in parallel)
   sbom:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      duration: ${{ steps.duration.outputs.duration }}
     steps:
+      - name: Record start time
+        id: start
+        run: echo "time=$(date +%s)" >> $GITHUB_OUTPUT
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -482,6 +567,14 @@ jobs:
           path: sbom.spdx.json
           retention-days: 90
 
+      - name: Calculate duration
+        id: duration
+        if: always()
+        run: |
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - ${{ steps.start.outputs.time }}))
+          echo "duration=${DURATION}s" >> $GITHUB_OUTPUT
+
   # Job 8: Report (depends on all jobs, always runs)
   report:
     needs: [lint, build, test, trivy, dockle, grype, sbom]
@@ -489,6 +582,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Calculate total duration
+        id: total_duration
+        run: |
+          # Extract durations (format: "123s")
+          LINT_DURATION="${{ needs.lint.outputs.duration }}"
+          BUILD_DURATION="${{ needs.build.outputs.duration }}"
+          TEST_DURATION="${{ needs.test.outputs.duration }}"
+          TRIVY_DURATION="${{ needs.trivy.outputs.duration }}"
+          DOCKLE_DURATION="${{ needs.dockle.outputs.duration }}"
+          GRYPE_DURATION="${{ needs.grype.outputs.duration }}"
+          SBOM_DURATION="${{ needs.sbom.outputs.duration }}"
+          
+          # Remove 's' and convert to integers
+          LINT_SEC=${LINT_DURATION%s}
+          BUILD_SEC=${BUILD_DURATION%s}
+          TEST_SEC=${TEST_DURATION%s}
+          TRIVY_SEC=${TRIVY_DURATION%s}
+          DOCKLE_SEC=${DOCKLE_DURATION%s}
+          GRYPE_SEC=${GRYPE_DURATION%s}
+          SBOM_SEC=${SBOM_DURATION%s}
+          
+          # Calculate total (build is sequential, others are parallel)
+          # Total = lint + build + max(test, trivy, dockle, grype, sbom)
+          PARALLEL_MAX=$TEST_SEC
+          [ $TRIVY_SEC -gt $PARALLEL_MAX ] && PARALLEL_MAX=$TRIVY_SEC
+          [ $DOCKLE_SEC -gt $PARALLEL_MAX ] && PARALLEL_MAX=$DOCKLE_SEC
+          [ $GRYPE_SEC -gt $PARALLEL_MAX ] && PARALLEL_MAX=$GRYPE_SEC
+          [ $SBOM_SEC -gt $PARALLEL_MAX ] && PARALLEL_MAX=$SBOM_SEC
+          
+          TOTAL_SEC=$((LINT_SEC + BUILD_SEC + PARALLEL_MAX))
+          TOTAL_MIN=$((TOTAL_SEC / 60))
+          TOTAL_REM=$((TOTAL_SEC % 60))
+          
+          echo "total=${TOTAL_MIN}m ${TOTAL_REM}s" >> $GITHUB_OUTPUT
+          echo "Total pipeline time: ${TOTAL_MIN}m ${TOTAL_REM}s"
+
       - name: Find existing comment
         uses: peter-evans/find-comment@v3
         id: find_comment
@@ -517,15 +646,15 @@ jobs:
             
             | Stage | Status | Duration | Details |
             |-------|:------:|:--------:|---------|
-            | 🔍 Lint | ${{ needs.lint.result == 'success' && '✅' || (needs.lint.result == 'failure' && '❌' || '⚠️') }} `${{ needs.lint.result }}` | ~1min | Dockerfile validation |
-            | 🏗️ Build | ${{ needs.build.result == 'success' && '✅' || (needs.build.result == 'failure' && '❌' || '⚠️') }} `${{ needs.build.result }}` | ~8min | Multi-arch compilation |
-            | 🧪 Smoke Test | ${{ needs.test.result == 'success' && '✅' || (needs.test.result == 'failure' && '❌' || '⚠️') }} `${{ needs.test.result }}` | ~3min | Health check validation |
-            | 🛡️ Trivy Scan | ${{ needs.trivy.result == 'success' && '✅' || (needs.trivy.result == 'failure' && '❌' || '⚠️') }} `${{ needs.trivy.result }}` | ~5min | Vulnerability scanner |
-            | 🐋 Dockle | ${{ needs.dockle.result == 'success' && '✅' || (needs.dockle.result == 'failure' && '❌' || '⚠️') }} `${{ needs.dockle.result }}` | ~2min | Best practices check |
-            | 🔎 Grype | ${{ needs.grype.result == 'success' && '✅' || (needs.grype.result == 'failure' && '❌' || '⚠️') }} `${{ needs.grype.result }}` | ~5min | Additional CVE scan |
-            | 📦 SBOM | ${{ needs.sbom.result == 'success' && '✅' || (needs.sbom.result == 'failure' && '❌' || '⚠️') }} `${{ needs.sbom.result }}` | ~3min | Software bill of materials |
+            | 🔍 Lint | ${{ needs.lint.result == 'success' && '✅' || (needs.lint.result == 'failure' && '❌' || '⚠️') }} `${{ needs.lint.result }}` | ${{ needs.lint.outputs.duration || 'N/A' }} | Dockerfile validation |
+            | 🏗️ Build | ${{ needs.build.result == 'success' && '✅' || (needs.build.result == 'failure' && '❌' || '⚠️') }} `${{ needs.build.result }}` | ${{ needs.build.outputs.duration || 'N/A' }} | Multi-arch compilation |
+            | 🧪 Smoke Test | ${{ needs.test.result == 'success' && '✅' || (needs.test.result == 'failure' && '❌' || '⚠️') }} `${{ needs.test.result }}` | ${{ needs.test.outputs.duration || 'N/A' }} | Health check validation |
+            | 🛡️ Trivy Scan | ${{ needs.trivy.result == 'success' && '✅' || (needs.trivy.result == 'failure' && '❌' || '⚠️') }} `${{ needs.trivy.result }}` | ${{ needs.trivy.outputs.duration || 'N/A' }} | Vulnerability scanner |
+            | 🐋 Dockle | ${{ needs.dockle.result == 'success' && '✅' || (needs.dockle.result == 'failure' && '❌' || '⚠️') }} `${{ needs.dockle.result }}` | ${{ needs.dockle.outputs.duration || 'N/A' }} | Best practices check |
+            | 🔎 Grype | ${{ needs.grype.result == 'success' && '✅' || (needs.grype.result == 'failure' && '❌' || '⚠️') }} `${{ needs.grype.result }}` | ${{ needs.grype.outputs.duration || 'N/A' }} | Additional CVE scan |
+            | 📦 SBOM | ${{ needs.sbom.result == 'success' && '✅' || (needs.sbom.result == 'failure' && '❌' || '⚠️') }} `${{ needs.sbom.result }}` | ${{ needs.sbom.outputs.duration || 'N/A' }} | Software bill of materials |
             
-            **Total time:** ~27min (parallel execution saves ~20min vs sequential)
+            **Total time:** ${{ steps.total_duration.outputs.total }} (parallel execution)
             
             ${{ needs.build.result == 'success' && '### 📏 Image Metrics' || '' }}
             ${{ needs.build.result == 'success' && '' || '' }}
