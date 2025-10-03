@@ -129,8 +129,14 @@ ARG DATE
 ARG REPO_URL
 ARG BRANCH
 ARG HEALTHCHECK_URL=/health
-ARG APP_HASH
-ARG HEALTHCHECK_HASH
+
+COPY --from=healthcheck-builder /healthcheck/healthcheck.sha256 /tmp/healthcheck.sha256
+RUN set -eo pipefail && \
+    export HEALTHCHECK_HASH=$(cat /tmp/healthcheck.sha256)
+
+COPY --from=build /out/${APP_NAME}.sha256 /tmp/${APP_NAME}.sha256
+RUN set -eo pipefail && \
+    export APP_HASH=$(cat /tmp/${APP_NAME}.sha256)
 
 # OCI image labels
 LABEL org.opencontainers.image.title="${APP_NAME}" \
@@ -139,7 +145,7 @@ LABEL org.opencontainers.image.title="${APP_NAME}" \
       org.opencontainers.image.created="${DATE}" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.source="${REPO_URL}" \
-      org.opencontainers.image.vendor="Your Company" \
+      org.opencontainers.image.vendor="torvyn.dev" \
       org.opencontainers.image.licenses="MIT" \
       com.torvyn.binary.sha256="${APP_HASH}" \
       com.torvyn.healthcheck.sha256="${HEALTHCHECK_HASH}"
@@ -173,4 +179,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD ["/healthcheck"]
 
 # Entrypoint using array form (safer)
-ENTRYPOINT ["/torvyn"]
+ENTRYPOINT ["/${APP_NAME}"]
