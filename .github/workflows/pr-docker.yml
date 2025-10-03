@@ -657,12 +657,12 @@ jobs:
             **Total time:** ${{ steps.total_duration.outputs.total }} (parallel execution)
             
             ${{ needs.build.result == 'success' && '### 📏 Image Metrics' || '' }}
-            ${{ needs.build.result == 'success' && '' || '' }}
+            
             ${{ needs.build.result == 'success' && '| Architecture | Size | Compression |' || '' }}
             ${{ needs.build.result == 'success' && '|--------------|------|-------------|' || '' }}
             ${{ needs.build.result == 'success' && format('| AMD64 | {0} MB | Multi-stage |', needs.build.outputs.size_amd64) || '' }}
             ${{ needs.build.result == 'success' && format('| ARM64 | {0} MB | Multi-stage |', needs.build.outputs.size_arm64) || '' }}
-            ${{ needs.build.result == 'success' && '' || '' }}
+            
             ${{ needs.build.result == 'success' && '**Base:** `scratch` (minimal attack surface)' || '' }}
             
             ${{ needs.build.result == 'success' && '### 🔐 Security & Integrity' || '' }}
@@ -700,8 +700,8 @@ jobs:
             - `org.opencontainers.image.version`: `pr-${{ github.event.pull_request.number }}`
             - `org.opencontainers.image.revision`: `${{ github.sha }}`
             - `org.opencontainers.image.source`: `${{ github.server_url }}/${{ github.repository }}`
-            - `com.torvyn.binary.sha256`: Binary integrity hash
-            - `com.torvyn.healthcheck.sha256`: Healthcheck integrity hash
+            - `com.torvyn.binary.sha256`: `${{ needs.build.outputs.app_hash }}`
+            - `com.torvyn.healthcheck.sha256`: `${{ needs.build.outputs.healthcheck_hash }}`
             
             **Optimizations:**
             - Multi-stage build (4 stages: deps, build, healthcheck, final)
