@@ -239,24 +239,37 @@ jobs:
         run: |
           echo "Starting container..."
           docker run -d --name test-app \
-            -p 3000:3000 \
+            -p 5500:5500 \
             ${{ env.APP_NAME }}:test
           
-          echo "Waiting for app to be healthy..."
+          echo "Waiting for app to be healthy (via Docker healthcheck)..."
           timeout 60s bash -c 'until docker inspect test-app --format="{{.State.Health.Status}}" | grep -q "healthy"; do sleep 2; done' || {
-            echo "❌ Health check failed"
+            echo "❌ Docker health check failed"
             docker logs test-app
             exit 1
           }
           
-          echo "Testing health endpoint..."
-          curl -f http://localhost:3000/health || {
-            echo "❌ Health endpoint failed"
+          echo "✓ Docker healthcheck passed"
+          
+          echo "Testing health endpoint with curl..."
+          curl -f http://localhost:5500/health || {
+            echo "❌ Health endpoint failed (curl)"
             docker logs test-app
             exit 1
           }
           
-          echo "✓ Smoke test passed"
+          echo "✓ Curl test passed"
+          
+          echo "Testing with healthcheck binary..."
+          docker exec test-app /healthcheck || {
+            echo "❌ Healthcheck binary failed"
+            docker logs test-app
+            exit 1
+          }
+          
+          echo "✓ Healthcheck binary test passed"
+          echo "✓ All smoke tests passed"
+          
           docker logs test-app
           docker stop test-app
 

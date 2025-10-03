@@ -98,7 +98,7 @@ import (
 )
 func main() {
     port := os.Getenv("PORT")
-    if port == "" { port = "3000" }
+    if port == "" { port = "5500" }
     path := os.Getenv("HEALTHCHECK_URL")
     if path == "" { path = "${HEALTHCHECK_URL}" }
     client := &http.Client{Timeout: 2 * time.Second}
@@ -157,13 +157,13 @@ COPY --from=healthcheck-builder /healthcheck/healthcheck /healthcheck
 COPY --from=build /out/${APP_NAME} /${APP_NAME}
 
 # Expose default port
-EXPOSE 3000
+EXPOSE 5500
 
 # Run as non-root user (nobody:nobody)
 USER 65532:65532
 
 # Environment variable for configurable port
-ENV PORT=3000
+ENV PORT=5500
 
 # Environment variable for healthcheck URL path
 ENV HEALTHCHECK_URL=${HEALTHCHECK_URL}
