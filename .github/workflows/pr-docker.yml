@@ -41,8 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      app-hash: ${{ steps.extract_metadata.outputs.app_hash }}
-      healthcheck-hash: ${{ steps.extract_metadata.outputs.healthcheck_hash }}
+      app-hash: ${{ steps.calculate_hashes.outputs.app_hash }}
+      healthcheck-hash: ${{ steps.calculate_hashes.outputs.healthcheck_hash }}
       size-amd64: ${{ steps.sizes.outputs.size_amd64_mb }}
       size-arm64: ${{ steps.sizes.outputs.size_arm64_mb }}
     steps:
@@ -61,7 +61,64 @@ jobs:
             image=moby/buildkit:latest
             network=host
 
-      # Build SOLO image for hash extraction
+      # Build stages intermedios para extraer binarios y calcular hashes
+      - name: Build binary stage
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: build
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            APP_NAME=${{ env.APP_NAME }}
+            VERSION=pr-${{ github.event.pull_request.number }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ github.event.pull_request.updated_at }}
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.APP_NAME }}:build-stage
+          cache-from: type=gha,scope=build
+          cache-to: type=gha,mode=max,scope=build
+
+      - name: Build healthcheck stage
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: healthcheck-builder
+          build-args: |
+            HEALTHCHECK_URL=/health
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.APP_NAME }}:healthcheck-stage
+          cache-from: type=gha,scope=healthcheck
+          cache-to: type=gha,mode=max,scope=healthcheck
+
+      # Extract binaries and calculate hashes
+      - name: Calculate binary hashes
+        id: calculate_hashes
+        run: |
+          # Extract main binary
+          docker create --name temp-build ${{ env.APP_NAME }}:build-stage
+          docker cp temp-build:/out/${{ env.APP_NAME }} /tmp/${{ env.APP_NAME }}
+          docker rm temp-build
+
+          # Calculate main binary hash
+          APP_HASH=$(sha256sum /tmp/${{ env.APP_NAME }} | awk '{print $1}')
+          echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
+          echo "✓ Binary hash: $APP_HASH"
+
+          # Extract healthcheck
+          docker create --name temp-healthcheck ${{ env.APP_NAME }}:healthcheck-stage
+          docker cp temp-healthcheck:/healthcheck/healthcheck /tmp/healthcheck
+          docker rm temp-healthcheck
+
+          # Calculate healthcheck hash
+          HEALTHCHECK_HASH=$(sha256sum /tmp/healthcheck | awk '{print $1}')
+          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
+          echo "✓ Healthcheck hash: $HEALTHCHECK_HASH"
+
+      # Build multi-platform with calculated hashes
       - name: Docker Build (Multi-platform)
         id: build_multiplatform
         uses: docker/build-push-action@v6
@@ -76,11 +133,12 @@ jobs:
             DATE=${{ github.event.pull_request.updated_at }}
             REPO_URL=${{ github.server_url }}/${{ github.repository }}
             BRANCH=${{ github.head_ref }}
+            APP_HASH=${{ steps.calculate_hashes.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ steps.calculate_hashes.outputs.healthcheck_hash }}
           platforms: ${{ env.PLATFORMS }}
           push: false
           outputs: type=oci,dest=/tmp/image.tar
           tags: ${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}
-          # full cache
           cache-from: |
             type=gha,scope=deps
             type=gha,scope=build
@@ -89,12 +147,10 @@ jobs:
             type=gha,scope=final-arm64
           cache-to: |
             type=gha,mode=max,scope=deps
-            type=gha,mode=max,scope=build
-            type=gha,mode=max,scope=healthcheck
             type=gha,mode=max,scope=final-amd64
             type=gha,mode=max,scope=final-arm64
 
-      # Load SOLO AMD64 for testing
+      # Load AMD64 for testing
       - name: Load AMD64 image for testing
         id: load_image
         uses: docker/build-push-action@v6
@@ -106,30 +162,15 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
+            APP_HASH=${{ steps.calculate_hashes.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ steps.calculate_hashes.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
           tags: ${{ env.APP_NAME }}:test
-          cache-from: |
-            type=gha,scope=deps
-            type=gha,scope=build
-            type=gha,scope=healthcheck
-            type=gha,scope=final-amd64
+          cache-from: type=gha,scope=final-amd64
 
-      # Extract metadata from image
-      - name: Extract metadata from image
-        id: extract_metadata
-        run: |
-          # Extraer hashes de los labels
-          APP_HASH=$(docker inspect ${{ env.APP_NAME }}:test | jq -r '.[0].Config.Labels."com.torvyn.binary.sha256"')
-          HEALTHCHECK_HASH=$(docker inspect ${{ env.APP_NAME }}:test | jq -r '.[0].Config.Labels."com.torvyn.healthcheck.sha256"')
-          
-          echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
-          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
-          echo "✓ Binary hash: $APP_HASH"
-          echo "✓ Healthcheck hash: $HEALTHCHECK_HASH"
-
-      # Upload artifact
+      # Upload multi-platform artifact
       - name: Upload multi-platform image artifact
         uses: actions/upload-artifact@v4
         with:
@@ -138,7 +179,7 @@ jobs:
           retention-days: 1
           compression-level: 6
 
-      # Analyze sizes
+      # Analyze image sizes
       - name: Analyze image sizes
         id: sizes
         run: |
@@ -154,10 +195,29 @@ jobs:
           echo "✓ AMD64 size: ${SIZE_AMD64_MB}MB"
           echo "✓ ARM64 size: ${SIZE_ARM64_MB}MB"
 
-      - name: Verify labels
+      # Verify image labels
+      - name: Verify image labels
         run: |
           echo "=== Image Labels ==="
           docker inspect ${{ env.APP_NAME }}:test | jq '.[0].Config.Labels'
+          
+          # Verify hashes are present
+          APP_HASH_LABEL=$(docker inspect ${{ env.APP_NAME }}:test | jq -r '.[0].Config.Labels."com.torvyn.binary.sha256"')
+          HEALTHCHECK_HASH_LABEL=$(docker inspect ${{ env.APP_NAME }}:test | jq -r '.[0].Config.Labels."com.torvyn.healthcheck.sha256"')
+          
+          if [ "$APP_HASH_LABEL" = "${{ steps.calculate_hashes.outputs.app_hash }}" ]; then
+            echo "✓ Binary hash matches: $APP_HASH_LABEL"
+          else
+            echo "❌ Binary hash mismatch!"
+            exit 1
+          fi
+          
+          if [ "$HEALTHCHECK_HASH_LABEL" = "${{ steps.calculate_hashes.outputs.healthcheck_hash }}" ]; then
+            echo "✓ Healthcheck hash matches: $HEALTHCHECK_HASH_LABEL"
+          else
+            echo "❌ Healthcheck hash mismatch!"
+            exit 1
+          fi
 
   # Job 3: Test (depends on build, runs in parallel with security and sbom)
   test:
@@ -422,7 +482,7 @@ jobs:
           path: sbom.spdx.json
           retention-days: 90
 
-# Job 8: Report (depends on all jobs, always runs)
+  # Job 8: Report (depends on all jobs, always runs)
   report:
     needs: [lint, build, test, trivy, dockle, grype, sbom]
     if: always()
@@ -469,7 +529,7 @@ jobs:
             
             ${{ needs.build.result == 'success' && format('### 📏 Image Metrics\n\n| Architecture | Size | Compression |\n|--------------|------|-------------|\n| AMD64 | {0} MB | Multi-stage |\n| ARM64 | {1} MB | Multi-stage |\n\n**Base:** `scratch` (minimal attack surface)', needs.build.outputs.size-amd64, needs.build.outputs.size-arm64) || '' }}
             
-            ${{ needs.build.result == 'success' && format('### 🔐 Security & Integrity\n\n**Binary Hashes (SHA-256):**\n```\nApplication:  {0}\nHealthcheck:  {1}\n```\n\n**Image Details:**\n- User: `nobody:nobody` (UID 65532)\n- Port: `3000`\n- Healthcheck: HTTP GET `/health` (30s interval)\n- Build args: Go `{2}`, CGO disabled, static linking', needs.build.outputs.app-hash, needs.build.outputs.healthcheck-hash, env.GO_VERSION) || '' }}
+            ${{ needs.build.result == 'success' && format('### 🔐 Security & Integrity\n\n**Binary Hashes (SHA-256):**\n```\nApplication:  {0}\nHealthcheck:  {1}\n```\n\n**Image Details:**\n- User: `nobody:nobody` (UID 65532)\n- Port: `5500`\n- Healthcheck: HTTP GET `/health` (30s interval)\n- Build args: Go `{2}`, CGO disabled, static linking', needs.build.outputs.app-hash, needs.build.outputs.healthcheck-hash, env.GO_VERSION) || '' }}
             
             ${{ needs.build.result == 'failure' && '### ❌ Build Failure\n\nThe build failed. Common causes:\n- Go compilation errors\n- Missing dependencies\n- Dockerfile syntax issues\n\n[View detailed logs](' || '' }}${{ needs.build.result == 'failure' && github.server_url || '' }}${{ needs.build.result == 'failure' && '/' || '' }}${{ needs.build.result == 'failure' && github.repository || '' }}${{ needs.build.result == 'failure' && '/actions/runs/' || '' }}${{ needs.build.result == 'failure' && github.run_id || '' }}${{ needs.build.result == 'failure' && ')' || '' }}
             
