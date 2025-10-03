@@ -32,7 +32,7 @@ ARG BUILD_PATH
 ARG APP_NAME
 
 # Set shell options for hadolint compliance
-SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
+SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
 
 WORKDIR /src
 
@@ -84,7 +84,7 @@ FROM golang:${GO_VERSION}-alpine AS healthcheck-builder
 ARG HEALTHCHECK_URL=/health
 
 # Set shell options for hadolint compliance
-SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
+SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
 
 WORKDIR /healthcheck
 
@@ -173,4 +173,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD ["/healthcheck"]
 
 # Entrypoint using array form (safer)
-ENTRYPOINT ["/${APP_NAME}"]
+ENTRYPOINT ["/torvyn"]
