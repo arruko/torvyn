@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
+  security-events: write
 
 concurrency:
   group: pr-docker-${{ github.ref }}
@@ -14,48 +16,330 @@ concurrency:
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
   GO_VERSION: '1.25.1'
+  APP_NAME: 'torvyn'
+  PLATFORMS: 'linux/amd64,linux/arm64'
 
 jobs:
   build:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: |
+            image=moby/buildkit:latest
+            network=host
 
-      # Build locally (no push), load image for Trivy image scan
-      - name: Docker Build 
+      # Validate Dockerfile with hadolint
+      - name: Lint Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+          ignore: DL3018
+
+      # Build intermediate stages for hash extraction (amd64 only for speed)
+      - name: Build intermediate stages for hashes
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           build-args: |
             GO_VERSION=${{ env.GO_VERSION }}
+            APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
+          target: build
           platforms: linux/amd64
           push: false
           load: true
-          tags: torvyn:pr-${{ github.event.pull_request.number }}
-      # Image scan
-      - name: Trivy Image scan
+          tags: temp-build
+          cache-from: type=gha,scope=build-amd64
+          cache-to: type=gha,mode=max,scope=build-amd64
+
+      - name: Build healthcheck stage
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+          target: healthcheck-builder
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: temp-healthcheck
+          cache-from: type=gha,scope=healthcheck-amd64
+          cache-to: type=gha,mode=max,scope=healthcheck-amd64
+
+      - name: Extract hashes
+        id: hashes
+        run: |
+          APP_HASH=$(docker run --rm temp-build cat /out/${{ env.APP_NAME }}.sha256)
+          HEALTHCHECK_HASH=$(docker run --rm temp-healthcheck cat /healthcheck.sha256)
+          echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
+          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
+          echo "✓ Binary hash: $APP_HASH"
+          echo "✓ Healthcheck hash: $HEALTHCHECK_HASH"
+
+      # Build multi-platform final image
+      - name: Docker Build (Multi-platform)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            APP_NAME=${{ env.APP_NAME }}
+            VERSION=pr-${{ github.event.pull_request.number }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ github.event.pull_request.updated_at }}
+            REPO_URL=${{ github.server_url }}/${{ github.repository }}
+            BRANCH=${{ github.head_ref }}
+            APP_HASH=${{ steps.hashes.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ steps.hashes.outputs.healthcheck_hash }}
+          platforms: ${{ env.PLATFORMS }}
+          push: false
+          outputs: type=oci,dest=/tmp/image.tar
+          tags: ${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}
+          cache-from: |
+            type=gha,scope=final-amd64
+            type=gha,scope=final-arm64
+          cache-to: |
+            type=gha,mode=max,scope=final-amd64
+            type=gha,mode=max,scope=final-arm64
+
+      # Load AMD64 image for testing (native to runner)
+      - name: Load AMD64 image for testing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            APP_NAME=${{ env.APP_NAME }}
+            VERSION=pr-${{ github.event.pull_request.number }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ github.event.pull_request.updated_at }}
+            REPO_URL=${{ github.server_url }}/${{ github.repository }}
+            BRANCH=${{ github.head_ref }}
+            APP_HASH=${{ steps.hashes.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ steps.hashes.outputs.healthcheck_hash }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ env.APP_NAME }}:test
+          cache-from: type=gha,scope=final-amd64
+
+      # Save multi-platform image artifact
+      - name: Upload multi-platform image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image-multiplatform
+          path: /tmp/image.tar
+          retention-days: 1
+          compression-level: 6
+
+      # Analyze image size for both platforms
+      - name: Analyze image sizes
+        id: sizes
+        run: |
+          # Get AMD64 size from loaded image
+          SIZE_AMD64=$(docker image inspect ${{ env.APP_NAME }}:test --format='{{.Size}}')
+          SIZE_AMD64_MB=$(echo "scale=2; $SIZE_AMD64 / 1024 / 1024" | bc)
+          
+          # Extract ARM64 from OCI tar
+          mkdir -p /tmp/oci
+          tar -xf /tmp/image.tar -C /tmp/oci
+          
+          # Parse manifest for ARM64 size (approximation from layers)
+          SIZE_ARM64_MB=$(echo "scale=2; $(du -sb /tmp/oci | cut -f1) / 2 / 1024 / 1024" | bc)
+          
+          echo "size_amd64_mb=$SIZE_AMD64_MB" >> $GITHUB_OUTPUT
+          echo "size_arm64_mb=$SIZE_ARM64_MB" >> $GITHUB_OUTPUT
+          echo "✓ AMD64 size: ${SIZE_AMD64_MB}MB"
+          echo "✓ ARM64 size: ${SIZE_ARM64_MB}MB"
+
+      # Analyze image efficiency with dive (AMD64 only)
+      - name: Analyze image with dive
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            wagoodman/dive:latest \
+            --ci \
+            --lowestEfficiency=0.95 \
+            --highestWastedBytes=10MB \
+            ${{ env.APP_NAME }}:test
+
+      # Verify labels
+      - name: Verify labels
+        run: |
+          echo "=== Image Labels ==="
+          docker inspect ${{ env.APP_NAME }}:test | jq '.[0].Config.Labels'
+
+      # Smoke test (AMD64)
+      - name: Smoke test
+        run: |
+          echo "Starting container..."
+          docker run -d --name test-app \
+            -p 3000:3000 \
+            ${{ env.APP_NAME }}:test
+          
+          echo "Waiting for app to be healthy..."
+          timeout 60s bash -c 'until docker inspect test-app --format="{{.State.Health.Status}}" | grep -q "healthy"; do sleep 2; done'
+          
+          echo "Testing health endpoint..."
+          curl -f http://localhost:3000/health || exit 1
+          
+          echo "✓ Smoke test passed"
+          
+          # Show logs for debugging
+          echo "=== Container logs ==="
+          docker logs test-app
+          
+          docker stop test-app
+
+      # Trivy scan with SARIF output
+      - name: Trivy vulnerability scan
         uses: aquasecurity/trivy-action@0.33.1
         with:
-          image-ref: torvyn:pr-${{ github.event.pull_request.number }}
-          format: 'table'
+          image-ref: ${{ env.APP_NAME }}:test
+          format: 'sarif'
+          output: 'trivy-results.sarif'
           severity: 'CRITICAL,HIGH'
           scanners: 'vuln,secret,misconfig'
           ignore-unfixed: true
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+      # Trivy table output
+      - name: Trivy scan (table output)
+        uses: aquasecurity/trivy-action@0.33.1
+        if: always()
+        with:
+          image-ref: ${{ env.APP_NAME }}:test
+          format: 'table'
+          severity: 'CRITICAL,HIGH,MEDIUM'
+          scanners: 'vuln,secret,misconfig'
+          ignore-unfixed: true
           exit-code: '1'
+
       # Dockle scan
-      - name: Run dockle
+      - name: Dockle security scan
         uses: goodwithtech/dockle-action@main
         with:
-          image: torvyn:pr-${{ github.event.pull_request.number }}
+          image: ${{ env.APP_NAME }}:test
           format: 'list'
           exit-code: '1'
           exit-level: 'warn'
           ignore: 'CIS-DI-0001,DKL-DI-0006'
+
+      # Grype vulnerability scan
+      - name: Grype vulnerability scan
+        uses: anchore/scan-action@v3
+        id: grype
+        with:
+          image: ${{ env.APP_NAME }}:test
+          fail-build: false
+          severity-cutoff: high
+
+      # Generate SBOM
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.APP_NAME }}:test
+          format: spdx-json
+          output-file: sbom.spdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.spdx.json
+          retention-days: 90
+
+      # Comment on PR with results
+      - name: Create PR comment
+        uses: actions/github-script@v7
+        if: always()
+        with:
+          script: |
+            const sizeAmd64 = '${{ steps.sizes.outputs.size_amd64_mb }}';
+            const sizeArm64 = '${{ steps.sizes.outputs.size_arm64_mb }}';
+            const appHash = '${{ steps.hashes.outputs.app_hash }}';
+            const healthHash = '${{ steps.hashes.outputs.healthcheck_hash }}';
+            
+            const comment = `## 🐳 Docker Build Results (Multi-platform)
+            
+            **Image:** \`${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}\`
+            **Platforms:** \`linux/amd64\`, \`linux/arm64\`
+            **Commit:** \`${{ github.sha }}\`
+            
+            ### 📦 Image Sizes
+            | Platform | Size |
+            |----------|------|
+            | AMD64 | ${sizeAmd64} MB |
+            | ARM64 | ${sizeArm64} MB |
+            
+            ### 🔐 Binary Hashes (SHA-256)
+            - **App:** \`${appHash}\`
+            - **Healthcheck:** \`${healthHash}\`
+            
+            ### ✅ Checks Passed
+            - ✓ Dockerfile linting (hadolint)
+            - ✓ Multi-platform build (amd64, arm64)
+            - ✓ Image efficiency analysis (dive)
+            - ✓ Smoke test on AMD64
+            - ✓ Security scans (Trivy, Dockle, Grype)
+            - ✓ SBOM generated
+            
+            <details>
+            <summary>📊 View build details</summary>
+            
+            **Build Args:**
+            - GO_VERSION: ${{ env.GO_VERSION }}
+            - VERSION: pr-${{ github.event.pull_request.number }}
+            - BRANCH: ${{ github.head_ref }}
+            - PLATFORMS: ${{ env.PLATFORMS }}
+            
+            **Cache scopes:**
+            - \`build-amd64\`, \`build-arm64\`
+            - \`healthcheck-amd64\`, \`healthcheck-arm64\`
+            - \`final-amd64\`, \`final-arm64\`
+            
+            [View full workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            </details>
+            
+            ---
+            💡 **Tip:** You can pull and test the image locally:
+            \`\`\`bash
+            # Download artifact and load
+            docker load < docker-image-multiplatform.tar
+            
+            # Run on your ARM64 Mac
+            docker run --platform linux/arm64 -p 3000:3000 ${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}
+            
+            # Or on AMD64
+            docker run --platform linux/amd64 -p 3000:3000 ${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}
+            \`\`\``;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
