@@ -10,16 +10,20 @@ import (
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
-		port = "5500"
+		port = "3000"
 	}
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
+		if _, err := w.Write([]byte("OK")); err != nil {
+			log.Printf("Error writing health response: %v", err)
+		}
 	})
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("Hello, Torvyn!"))
+		if _, err := w.Write([]byte("Hello, Torvyn!")); err != nil {
+			log.Printf("Error writing response: %v", err)
+		}
 	})
 
 	addr := fmt.Sprintf(":%s", port)

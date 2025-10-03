@@ -39,10 +39,10 @@ jobs:
   build:
     needs: lint
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     outputs:
-      app-hash: ${{ steps.hashes.outputs.app_hash }}
-      healthcheck-hash: ${{ steps.hashes.outputs.healthcheck_hash }}
+      app-hash: ${{ steps.extract_metadata.outputs.app_hash }}
+      healthcheck-hash: ${{ steps.extract_metadata.outputs.healthcheck_hash }}
       size-amd64: ${{ steps.sizes.outputs.size_amd64_mb }}
       size-arm64: ${{ steps.sizes.outputs.size_arm64_mb }}
     steps:
@@ -61,53 +61,7 @@ jobs:
             image=moby/buildkit:latest
             network=host
 
-      # Build intermediate stages for hash extraction
-      - name: Build intermediate stages for hashes
-        id: build_intermediate
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          build-args: |
-            GO_VERSION=${{ env.GO_VERSION }}
-            APP_NAME=${{ env.APP_NAME }}
-            VERSION=pr-${{ github.event.pull_request.number }}
-            COMMIT=${{ github.sha }}
-          target: build
-          platforms: linux/amd64
-          push: false
-          load: true
-          tags: temp-build
-          cache-from: type=gha,scope=build-amd64
-          cache-to: type=gha,mode=max,scope=build-amd64
-
-      - name: Build healthcheck stage
-        id: build_healthcheck
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          build-args: |
-            GO_VERSION=${{ env.GO_VERSION }}
-          target: healthcheck-builder
-          platforms: linux/amd64
-          push: false
-          load: true
-          tags: temp-healthcheck
-          cache-from: type=gha,scope=healthcheck-amd64
-          cache-to: type=gha,mode=max,scope=healthcheck-amd64
-
-      - name: Extract hashes
-        id: hashes
-        run: |
-          APP_HASH=$(docker run --rm temp-build cat /out/${{ env.APP_NAME }}.sha256)
-          HEALTHCHECK_HASH=$(docker run --rm temp-healthcheck cat /healthcheck/healthcheck.sha256)
-          echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
-          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
-          echo "✓ Binary hash: $APP_HASH"
-          echo "✓ Healthcheck hash: $HEALTHCHECK_HASH"
-
-      # Build multi-platform final image
+      # Build SOLO image for hash extraction
       - name: Docker Build (Multi-platform)
         id: build_multiplatform
         uses: docker/build-push-action@v6
@@ -122,20 +76,25 @@ jobs:
             DATE=${{ github.event.pull_request.updated_at }}
             REPO_URL=${{ github.server_url }}/${{ github.repository }}
             BRANCH=${{ github.head_ref }}
-            APP_HASH=${{ steps.hashes.outputs.app_hash }}
-            HEALTHCHECK_HASH=${{ steps.hashes.outputs.healthcheck_hash }}
           platforms: ${{ env.PLATFORMS }}
           push: false
           outputs: type=oci,dest=/tmp/image.tar
           tags: ${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}
+          # full cache
           cache-from: |
+            type=gha,scope=deps
+            type=gha,scope=build
+            type=gha,scope=healthcheck
             type=gha,scope=final-amd64
             type=gha,scope=final-arm64
           cache-to: |
+            type=gha,mode=max,scope=deps
+            type=gha,mode=max,scope=build
+            type=gha,mode=max,scope=healthcheck
             type=gha,mode=max,scope=final-amd64
             type=gha,mode=max,scope=final-arm64
 
-      # Load AMD64 image for testing
+      # Load SOLO AMD64 for testing
       - name: Load AMD64 image for testing
         id: load_image
         uses: docker/build-push-action@v6
@@ -147,18 +106,30 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
-            DATE=${{ github.event.pull_request.updated_at }}
-            REPO_URL=${{ github.server_url }}/${{ github.repository }}
-            BRANCH=${{ github.head_ref }}
-            APP_HASH=${{ steps.hashes.outputs.app_hash }}
-            HEALTHCHECK_HASH=${{ steps.hashes.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
           tags: ${{ env.APP_NAME }}:test
-          cache-from: type=gha,scope=final-amd64
+          cache-from: |
+            type=gha,scope=deps
+            type=gha,scope=build
+            type=gha,scope=healthcheck
+            type=gha,scope=final-amd64
 
-      # Upload multi-platform image artifact
+      # Extract metadata from image
+      - name: Extract metadata from image
+        id: extract_metadata
+        run: |
+          # Extraer hashes de los labels
+          APP_HASH=$(docker inspect ${{ env.APP_NAME }}:test | jq -r '.[0].Config.Labels."com.torvyn.binary.sha256"')
+          HEALTHCHECK_HASH=$(docker inspect ${{ env.APP_NAME }}:test | jq -r '.[0].Config.Labels."com.torvyn.healthcheck.sha256"')
+          
+          echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
+          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
+          echo "✓ Binary hash: $APP_HASH"
+          echo "✓ Healthcheck hash: $HEALTHCHECK_HASH"
+
+      # Upload artifact
       - name: Upload multi-platform image artifact
         uses: actions/upload-artifact@v4
         with:
@@ -167,7 +138,7 @@ jobs:
           retention-days: 1
           compression-level: 6
 
-      # Analyze image sizes
+      # Analyze sizes
       - name: Analyze image sizes
         id: sizes
         run: |
@@ -183,18 +154,6 @@ jobs:
           echo "✓ AMD64 size: ${SIZE_AMD64_MB}MB"
           echo "✓ ARM64 size: ${SIZE_ARM64_MB}MB"
 
-      # Analyze image efficiency with dive
-      - name: Analyze image with dive
-        continue-on-error: true
-        run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            wagoodman/dive:latest \
-            --ci \
-            --lowestEfficiency=0.95 \
-            --highestWastedBytes=10MB \
-            ${{ env.APP_NAME }}:test
-
-      # Verify labels
       - name: Verify labels
         run: |
           echo "=== Image Labels ==="
