@@ -28,6 +28,9 @@ FROM golang:${GO_VERSION}-alpine AS build
 ARG BUILD_PATH
 ARG APP_NAME
 
+# Set shell options for hadolint compliance
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
+
 WORKDIR /src
 
 RUN apk add --no-cache ca-certificates tzdata
@@ -55,17 +58,22 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o /out/${APP_NAME} ${BUILD_PATH}
 
 # Verify binary is truly static
-RUN ldd /out/${APP_NAME} 2>&1 | grep -q "not a dynamic executable" || \
+RUN set -eo pipefail && \
+    ldd /out/${APP_NAME} 2>&1 | grep -q "not a dynamic executable" || \
     (echo "ERROR: Binary is not static" && exit 1)
 
 # Calculate binary hash
-RUN sha256sum /out/${APP_NAME} | awk '{print $1}' > /out/${APP_NAME}.sha256
+RUN set -eo pipefail && \
+    sha256sum /out/${APP_NAME} | awk '{print $1}' > /out/${APP_NAME}.sha256
 
 ############################
 # 3) Healthcheck helper
 ############################
 FROM golang:${GO_VERSION}-alpine AS healthcheck-builder
 ARG HEALTHCHECK_URL=/health
+
+# Set shell options for hadolint compliance
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 
 WORKDIR /healthcheck
 
@@ -94,7 +102,8 @@ ENV CGO_ENABLED=0
 RUN go build -ldflags="-s -w" -o /healthcheck main.go
 
 # Calculate healthcheck binary hash
-RUN sha256sum /healthcheck | awk '{print $1}' > /healthcheck.sha256
+RUN set -eo pipefail && \
+    sha256sum /healthcheck | awk '{print $1}' > /healthcheck.sha256
 
 ############################
 # 4) Minimal runtime
