@@ -21,6 +21,9 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download && go mod verify
 
+# Ensure mod directory exists even without external dependencies
+RUN mkdir -p /go/pkg/mod
+
 ############################
 # 2) Build (static binary)
 ############################
@@ -35,7 +38,7 @@ WORKDIR /src
 
 RUN apk add --no-cache ca-certificates tzdata
 
-# Copy module cache
+# Copy module cache (will be empty if no external dependencies)
 COPY --from=deps /go/pkg/mod /go/pkg/mod
 COPY . .
 
@@ -139,19 +142,11 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 # Copy timezone data (useful if using time.LoadLocation)
 COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 
-# Copy healthcheck binary and its hash
+# Copy healthcheck binary
 COPY --from=healthcheck-builder /healthcheck /healthcheck
-COPY --from=healthcheck-builder /healthcheck.sha256 /healthcheck.sha256
 
-# Copy main binary and its hash
+# Copy main binary
 COPY --from=build /out/${APP_NAME} /${APP_NAME}
-COPY --from=build /out/${APP_NAME}.sha256 /${APP_NAME}.sha256
-
-# Read hashes for labels
-RUN --mount=from=build,source=/out/${APP_NAME}.sha256,target=/tmp/app.sha256 \
-    --mount=from=healthcheck-builder,source=/healthcheck.sha256,target=/tmp/health.sha256 \
-    cat /tmp/app.sha256 > /app_hash && \
-    cat /tmp/health.sha256 > /health_hash
 
 # Expose default port
 EXPOSE 3000
