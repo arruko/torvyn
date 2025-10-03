@@ -527,9 +527,28 @@ jobs:
             
             **Total time:** ~27min (parallel execution saves ~20min vs sequential)
             
-            ${{ needs.build.result == 'success' && format('### 📏 Image Metrics\n\n| Architecture | Size | Compression |\n|--------------|------|-------------|\n| AMD64 | {0} MB | Multi-stage |\n| ARM64 | {1} MB | Multi-stage |\n\n**Base:** `scratch` (minimal attack surface)', needs.build.outputs.size-amd64, needs.build.outputs.size-arm64) || '' }}
+            ${{ needs.build.result == 'success' && '### 📏 Image Metrics' || '' }}
+            ${{ needs.build.result == 'success' && '' || '' }}
+            ${{ needs.build.result == 'success' && '| Architecture | Size | Compression |' || '' }}
+            ${{ needs.build.result == 'success' && '|--------------|------|-------------|' || '' }}
+            ${{ needs.build.result == 'success' && format('| AMD64 | {0} MB | Multi-stage |', needs.build.outputs.size-amd64) || '' }}
+            ${{ needs.build.result == 'success' && format('| ARM64 | {0} MB | Multi-stage |', needs.build.outputs.size-arm64) || '' }}
+            ${{ needs.build.result == 'success' && '' || '' }}
+            ${{ needs.build.result == 'success' && '**Base:** `scratch` (minimal attack surface)' || '' }}
             
-            ${{ needs.build.result == 'success' && format('### 🔐 Security & Integrity\n\n**Binary Hashes (SHA-256):**\n```\nApplication:  {0}\nHealthcheck:  {1}\n```\n\n**Image Details:**\n- User: `nobody:nobody` (UID 65532)\n- Port: `5500`\n- Healthcheck: HTTP GET `/health` (30s interval)\n- Build args: Go `{2}`, CGO disabled, static linking', needs.build.outputs.app-hash, needs.build.outputs.healthcheck-hash, env.GO_VERSION) || '' }}
+            ${{ needs.build.result == 'success' && '### 🔐 Security & Integrity' || '' }}
+            ${{ needs.build.result == 'success' && '' || '' }}
+            ${{ needs.build.result == 'success' && '**Binary Hashes (SHA-256):**' || '' }}
+            ${{ needs.build.result == 'success' && '```' || '' }}
+            ${{ needs.build.result == 'success' && format('Application:  {0}', needs.build.outputs.app-hash) || '' }}
+            ${{ needs.build.result == 'success' && format('Healthcheck:  {0}', needs.build.outputs.healthcheck-hash) || '' }}
+            ${{ needs.build.result == 'success' && '```' || '' }}
+            ${{ needs.build.result == 'success' && '' || '' }}
+            ${{ needs.build.result == 'success' && '**Image Details:**' || '' }}
+            ${{ needs.build.result == 'success' && '- User: `nobody:nobody` (UID 65532)' || '' }}
+            ${{ needs.build.result == 'success' && '- Port: `5500`' || '' }}
+            ${{ needs.build.result == 'success' && '- Healthcheck: HTTP GET `/health` (30s interval)' || '' }}
+            ${{ needs.build.result == 'success' && format('- Build args: Go `{0}`, CGO disabled, static linking', env.GO_VERSION) || '' }}
             
             ${{ needs.build.result == 'failure' && '### ❌ Build Failure\n\nThe build failed. Common causes:\n- Go compilation errors\n- Missing dependencies\n- Dockerfile syntax issues\n\n[View detailed logs](' || '' }}${{ needs.build.result == 'failure' && github.server_url || '' }}${{ needs.build.result == 'failure' && '/' || '' }}${{ needs.build.result == 'failure' && github.repository || '' }}${{ needs.build.result == 'failure' && '/actions/runs/' || '' }}${{ needs.build.result == 'failure' && github.run_id || '' }}${{ needs.build.result == 'failure' && ')' || '' }}
             
