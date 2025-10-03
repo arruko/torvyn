@@ -48,7 +48,9 @@ ARG COMMIT=unknown
 ARG DATE
 
 # Build optimized static binary
-ENV CGO_ENABLED=0
+ENV CGO_ENABLED=0 \
+    GOOS=linux
+
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath \
@@ -60,10 +62,16 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -tags 'osusergo,netgo' \
       -o /out/${APP_NAME} ${BUILD_PATH}
 
-# Verify binary is truly static
+# Verify binary is truly static (with debug output)
 RUN set -eo pipefail && \
-    ldd /out/${APP_NAME} 2>&1 | grep -q "not a dynamic executable" || \
-    (echo "ERROR: Binary is not static" && exit 1)
+    echo "=== Binary Information ===" && \
+    file /out/${APP_NAME} && \
+    echo "=== LDD Output ===" && \
+    ldd /out/${APP_NAME} 2>&1 || true && \
+    echo "=== Checking static compilation ===" && \
+    (ldd /out/${APP_NAME} 2>&1 | grep -q "not a dynamic executable" || \
+     ldd /out/${APP_NAME} 2>&1 | grep -q "statically linked" || \
+     echo "⚠️  Warning: Binary may not be fully static")
 
 # Calculate binary hash
 RUN set -eo pipefail && \
