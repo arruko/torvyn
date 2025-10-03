@@ -55,10 +55,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      app-hash: ${{ steps.calculate_hashes.outputs.app_hash }}
-      healthcheck-hash: ${{ steps.calculate_hashes.outputs.healthcheck_hash }}
-      size-amd64: ${{ steps.sizes.outputs.size_amd64_mb }}
-      size-arm64: ${{ steps.sizes.outputs.size_arm64_mb }}
+      app_hash: ${{ steps.calculate_hashes.outputs.app_hash }}
+      healthcheck_hash: ${{ steps.calculate_hashes.outputs.healthcheck_hash }}
+      size_amd64: ${{ steps.sizes.outputs.size_amd64_mb }}
+      size_arm64: ${{ steps.sizes.outputs.size_arm64_mb }}
       duration: ${{ steps.duration.outputs.duration }}
     steps:
       - name: Record start time
@@ -276,8 +276,8 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
-            APP_HASH=${{ needs.build.outputs.app-hash }}
-            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck-hash }}
+            APP_HASH=${{ needs.build.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
@@ -361,8 +361,8 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
-            APP_HASH=${{ needs.build.outputs.app-hash }}
-            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck-hash }}
+            APP_HASH=${{ needs.build.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
@@ -436,8 +436,8 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
-            APP_HASH=${{ needs.build.outputs.app-hash }}
-            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck-hash }}
+            APP_HASH=${{ needs.build.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
@@ -492,8 +492,8 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
-            APP_HASH=${{ needs.build.outputs.app-hash }}
-            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck-hash }}
+            APP_HASH=${{ needs.build.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
@@ -545,8 +545,8 @@ jobs:
             APP_NAME=${{ env.APP_NAME }}
             VERSION=pr-${{ github.event.pull_request.number }}
             COMMIT=${{ github.sha }}
-            APP_HASH=${{ needs.build.outputs.app-hash }}
-            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck-hash }}
+            APP_HASH=${{ needs.build.outputs.app_hash }}
+            HEALTHCHECK_HASH=${{ needs.build.outputs.healthcheck_hash }}
           platforms: linux/amd64
           push: false
           load: true
@@ -660,8 +660,8 @@ jobs:
             ${{ needs.build.result == 'success' && '' || '' }}
             ${{ needs.build.result == 'success' && '| Architecture | Size | Compression |' || '' }}
             ${{ needs.build.result == 'success' && '|--------------|------|-------------|' || '' }}
-            ${{ needs.build.result == 'success' && format('| AMD64 | {0} MB | Multi-stage |', needs.build.outputs.size-amd64) || '' }}
-            ${{ needs.build.result == 'success' && format('| ARM64 | {0} MB | Multi-stage |', needs.build.outputs.size-arm64) || '' }}
+            ${{ needs.build.result == 'success' && format('| AMD64 | {0} MB | Multi-stage |', needs.build.outputs.size_amd64) || '' }}
+            ${{ needs.build.result == 'success' && format('| ARM64 | {0} MB | Multi-stage |', needs.build.outputs.size_arm64) || '' }}
             ${{ needs.build.result == 'success' && '' || '' }}
             ${{ needs.build.result == 'success' && '**Base:** `scratch` (minimal attack surface)' || '' }}
             
@@ -669,8 +669,8 @@ jobs:
             ${{ needs.build.result == 'success' && '' || '' }}
             ${{ needs.build.result == 'success' && '**Binary Hashes (SHA-256):**' || '' }}
             ${{ needs.build.result == 'success' && '```' || '' }}
-            ${{ needs.build.result == 'success' && format('Application:  {0}', needs.build.outputs.app-hash) || '' }}
-            ${{ needs.build.result == 'success' && format('Healthcheck:  {0}', needs.build.outputs.healthcheck-hash) || '' }}
+            ${{ needs.build.result == 'success' && format('Application:  {0}', needs.build.outputs.app_hash) || '' }}
+            ${{ needs.build.result == 'success' && format('Healthcheck:  {0}', needs.build.outputs.healthcheck_hash) || '' }}
             ${{ needs.build.result == 'success' && '```' || '' }}
             ${{ needs.build.result == 'success' && '' || '' }}
             ${{ needs.build.result == 'success' && '**Image Details:**' || '' }}
