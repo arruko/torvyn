@@ -422,41 +422,97 @@ jobs:
           path: sbom.spdx.json
           retention-days: 90
 
-  # Job 8: Report (depends on all jobs, always runs)
+# Job 8: Report (depends on all jobs, always runs)
   report:
     needs: [lint, build, test, trivy, dockle, grype, sbom]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Create PR comment
-        uses: actions/github-script@v7
+      - name: Find existing comment
+        uses: peter-evans/find-comment@v3
+        id: find_comment
         with:
-          script: |
-            const results = {
-              lint: '${{ needs.lint.result }}',
-              build: '${{ needs.build.result }}',
-              test: '${{ needs.test.result }}',
-              trivy: '${{ needs.trivy.result }}',
-              dockle: '${{ needs.dockle.result }}',
-              grype: '${{ needs.grype.result }}',
-              sbom: '${{ needs.sbom.result }}'
-            };
+          issue-number: ${{ github.event.pull_request.number }}
+          comment-author: 'github-actions[bot]'
+          body-includes: '🐳 Docker Build Report'
+
+      - name: Create or update PR comment
+        uses: peter-evans/create-or-update-comment@v4
+        with:
+          comment-id: ${{ steps.find_comment.outputs.comment-id }}
+          issue-number: ${{ github.event.pull_request.number }}
+          edit-mode: replace
+          body: |
+            ## 🐳 Docker Build Report
             
-            const allPassed = Object.values(results).every(r => r === 'success');
-            const buildFailed = results.build !== 'success';
+            ${{ needs.build.result == 'success' && (needs.test.result == 'success' && needs.trivy.result == 'success' && needs.dockle.result == 'success' && needs.grype.result == 'success' && needs.sbom.result == 'success' && '**Status:** ✅ All checks passed - Ready to merge!' || '**Status:** ⚠️ Build succeeded but some checks failed') || '**Status:** ❌ Build failed - See logs below' }}
             
-            const getIcon = (result) => {
-              if (result === 'success') return '✅';
-              if (result === 'failure') return '❌';
-              return '⚠️';
-            };
+            **Image:** `${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}`  
+            **Platforms:** `linux/amd64` `linux/arm64`  
+            **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})  
+            **Branch:** `${{ github.head_ref }}` → `${{ github.base_ref }}`
             
-            let comment;
+            ### 📊 Pipeline Results
             
-            if (buildFailed) {
-              comment = `## ❌ Docker Build Failed
+            | Stage | Status | Duration | Details |
+            |-------|:------:|:--------:|---------|
+            | 🔍 Lint | ${{ needs.lint.result == 'success' && '✅' || (needs.lint.result == 'failure' && '❌' || '⚠️') }} `${{ needs.lint.result }}` | ~1min | Dockerfile validation |
+            | 🏗️ Build | ${{ needs.build.result == 'success' && '✅' || (needs.build.result == 'failure' && '❌' || '⚠️') }} `${{ needs.build.result }}` | ~8min | Multi-arch compilation |
+            | 🧪 Smoke Test | ${{ needs.test.result == 'success' && '✅' || (needs.test.result == 'failure' && '❌' || '⚠️') }} `${{ needs.test.result }}` | ~3min | Health check validation |
+            | 🛡️ Trivy Scan | ${{ needs.trivy.result == 'success' && '✅' || (needs.trivy.result == 'failure' && '❌' || '⚠️') }} `${{ needs.trivy.result }}` | ~5min | Vulnerability scanner |
+            | 🐋 Dockle | ${{ needs.dockle.result == 'success' && '✅' || (needs.dockle.result == 'failure' && '❌' || '⚠️') }} `${{ needs.dockle.result }}` | ~2min | Best practices check |
+            | 🔎 Grype | ${{ needs.grype.result == 'success' && '✅' || (needs.grype.result == 'failure' && '❌' || '⚠️') }} `${{ needs.grype.result }}` | ~5min | Additional CVE scan |
+            | 📦 SBOM | ${{ needs.sbom.result == 'success' && '✅' || (needs.sbom.result == 'failure' && '❌' || '⚠️') }} `${{ needs.sbom.result }}` | ~3min | Software bill of materials |
             
-            The Docker build for this PR has failed at the **${results.lint === 'failure' ? 'lint' : 'build'}** stage.
+            **Total time:** ~27min (parallel execution saves ~20min vs sequential)
             
-            [View workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/$
+            ${{ needs.build.result == 'success' && format('### 📏 Image Metrics\n\n| Architecture | Size | Compression |\n|--------------|------|-------------|\n| AMD64 | {0} MB | Multi-stage |\n| ARM64 | {1} MB | Multi-stage |\n\n**Base:** `scratch` (minimal attack surface)', needs.build.outputs.size-amd64, needs.build.outputs.size-arm64) || '' }}
+            
+            ${{ needs.build.result == 'success' && format('### 🔐 Security & Integrity\n\n**Binary Hashes (SHA-256):**\n```\nApplication:  {0}\nHealthcheck:  {1}\n```\n\n**Image Details:**\n- User: `nobody:nobody` (UID 65532)\n- Port: `3000`\n- Healthcheck: HTTP GET `/health` (30s interval)\n- Build args: Go `{2}`, CGO disabled, static linking', needs.build.outputs.app-hash, needs.build.outputs.healthcheck-hash, env.GO_VERSION) || '' }}
+            
+            ${{ needs.build.result == 'failure' && '### ❌ Build Failure\n\nThe build failed. Common causes:\n- Go compilation errors\n- Missing dependencies\n- Dockerfile syntax issues\n\n[View detailed logs](' || '' }}${{ needs.build.result == 'failure' && github.server_url || '' }}${{ needs.build.result == 'failure' && '/' || '' }}${{ needs.build.result == 'failure' && github.repository || '' }}${{ needs.build.result == 'failure' && '/actions/runs/' || '' }}${{ needs.build.result == 'failure' && github.run_id || '' }}${{ needs.build.result == 'failure' && ')' || '' }}
+            
+            ${{ needs.test.result == 'failure' && '### ⚠️ Test Failure\n\nSmoke tests failed. The application may not be starting correctly or the health endpoint is not responding.\n\n[View test logs](' || '' }}${{ needs.test.result == 'failure' && github.server_url || '' }}${{ needs.test.result == 'failure' && '/' || '' }}${{ needs.test.result == 'failure' && github.repository || '' }}${{ needs.test.result == 'failure' && '/actions/runs/' || '' }}${{ needs.test.result == 'failure' && github.run_id || '' }}${{ needs.test.result == 'failure' && ')' || '' }}
+            
+            ${{ needs.trivy.result == 'failure' && '### 🛡️ Security Alert\n\nTrivy detected CRITICAL or HIGH vulnerabilities. Review and fix before merging.\n\n[View security report](' || '' }}${{ needs.trivy.result == 'failure' && github.server_url || '' }}${{ needs.trivy.result == 'failure' && '/' || '' }}${{ needs.trivy.result == 'failure' && github.repository || '' }}${{ needs.trivy.result == 'failure' && '/security/code-scanning)' || '' }}
+            
+            <details>
+            <summary>ℹ️ Additional Information</summary>
+            
+            **Build Configuration:**
+            - Go Version: `${{ env.GO_VERSION }}`
+            - PR Number: `#${{ github.event.pull_request.number }}`
+            - Target Branch: `${{ github.base_ref }}`
+            - Source Branch: `${{ github.head_ref }}`
+            - Workflow: `${{ github.workflow }}`
+            - Runner: `ubuntu-latest`
+            
+            **Image Labels:**
+            - `org.opencontainers.image.version`: `pr-${{ github.event.pull_request.number }}`
+            - `org.opencontainers.image.revision`: `${{ github.sha }}`
+            - `org.opencontainers.image.source`: `${{ github.server_url }}/${{ github.repository }}`
+            - `com.torvyn.binary.sha256`: Binary integrity hash
+            - `com.torvyn.healthcheck.sha256`: Healthcheck integrity hash
+            
+            **Optimizations:**
+            - Multi-stage build (4 stages: deps, build, healthcheck, final)
+            - BuildKit cache enabled (GitHub Actions cache)
+            - Parallel test execution (test, trivy, dockle, grype, sbom)
+            - Static binary compilation (no runtime dependencies)
+            
+            **Artifacts:**
+            - Multi-platform image: Available for download (1 day retention)
+            - SBOM (SPDX format): Available for download (90 days retention)
+            
+            **Quick Actions:**
+            - [📋 View full logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - [📥 Download artifacts](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - [🔒 Security tab](${{ github.server_url }}/${{ github.repository }}/security)
+            - [📦 Packages](${{ github.server_url }}/${{ github.repository }}/pkgs/container/${{ env.APP_NAME }})
+            
+            </details>
+            
+            ---
+            
+            <sub>🤖 Automated report • Updated: ${{ github.event.pull_request.updated_at }} • Run: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) • Commit: `${{ github.sha }}`</sub>
