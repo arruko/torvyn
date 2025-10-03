@@ -77,6 +77,9 @@ RUN set -eo pipefail && \
 RUN set -eo pipefail && \
     sha256sum /out/${APP_NAME} | awk '{print $1}' > /out/${APP_NAME}.sha256
 
+RUN set -eo pipefail && \
+    export APP_HASH=$(cat /out/${APP_NAME}.sha256)
+
 ############################
 # 3) Healthcheck helper
 ############################
@@ -116,6 +119,9 @@ RUN go build -ldflags="-s -w" -o healthcheck main.go
 RUN set -eo pipefail && \
     sha256sum healthcheck | awk '{print $1}' > healthcheck.sha256
 
+RUN set -eo pipefail && \
+    export HEALTHCHECK_HASH=$(cat /healthcheck/healthcheck.sha256)
+
 ############################
 # 4) Minimal runtime
 ############################
@@ -129,14 +135,6 @@ ARG DATE
 ARG REPO_URL
 ARG BRANCH
 ARG HEALTHCHECK_URL=/health
-
-COPY --from=healthcheck-builder /healthcheck/healthcheck.sha256 /tmp/healthcheck.sha256
-RUN set -eo pipefail && \
-    export HEALTHCHECK_HASH=$(cat /tmp/healthcheck.sha256)
-
-COPY --from=build /out/${APP_NAME}.sha256 /tmp/${APP_NAME}.sha256
-RUN set -eo pipefail && \
-    export APP_HASH=$(cat /tmp/${APP_NAME}.sha256)
 
 # OCI image labels
 LABEL org.opencontainers.image.title="${APP_NAME}" \
