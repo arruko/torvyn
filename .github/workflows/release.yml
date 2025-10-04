@@ -375,7 +375,7 @@ jobs:
 
       - name: Verify build provenance
         if: github.event.repository.visibility == 'public'
-        uses: actions/attest-verify@v1
+        uses: actions/attest@v3
         with:
           subject-name: ${{ env.IMAGE_NAME }}
           subject-digest: ${{ needs.release.outputs.digest }}
