@@ -205,11 +205,8 @@ jobs:
           scanners: 'vuln,secret,misconfig'
           ignore-unfixed: true
 
-      - name: Upload Trivy to Security
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: 'trivy-results.sarif'
+      # Note: SARIF upload not available for tag/release workflows due to GitHub token limitations
+      # Security results are still available in the Trivy table output below
 
       - name: Trivy scan (fail on critical)
         uses: aquasecurity/trivy-action@0.33.1
