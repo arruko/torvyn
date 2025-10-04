@@ -57,7 +57,6 @@ jobs:
       app_hash: ${{ steps.calculate_hashes.outputs.app_hash }}
       healthcheck_hash: ${{ steps.calculate_hashes.outputs.healthcheck_hash }}
       size_amd64: ${{ steps.sizes.outputs.size_amd64_mb }}
-      size_arm64: ${{ steps.sizes.outputs.size_arm64_mb }}
       duration: ${{ steps.duration.outputs.duration }}
     steps:
       - name: Record start time
@@ -202,14 +201,8 @@ jobs:
           SIZE_AMD64=$(docker image inspect ${{ env.APP_NAME }}:test --format='{{.Size}}')
           SIZE_AMD64_MB=$(echo "scale=2; $SIZE_AMD64 / 1024 / 1024" | bc)
           
-          mkdir -p /tmp/oci
-          tar -xf /tmp/image.tar -C /tmp/oci
-          SIZE_ARM64_MB=$(echo "scale=2; $(du -sb /tmp/oci | cut -f1) / 2 / 1024 / 1024" | bc)
-          
           echo "size_amd64_mb=$SIZE_AMD64_MB" >> $GITHUB_OUTPUT
-          echo "size_arm64_mb=$SIZE_ARM64_MB" >> $GITHUB_OUTPUT
           echo "✓ AMD64 size: ${SIZE_AMD64_MB}MB"
-          echo "✓ ARM64 size: ${SIZE_ARM64_MB}MB"
 
       # Verify image labels
       - name: Verify image labels
@@ -658,7 +651,6 @@ jobs:
             ${{ needs.build.result == 'success' && '| Architecture | Size | Compression |' || '' }}
             ${{ needs.build.result == 'success' && '|--------------|------|-------------|' || '' }}
             ${{ needs.build.result == 'success' && format('| AMD64 | {0} MB | Multi-stage |', needs.build.outputs.size_amd64) || '' }}
-            ${{ needs.build.result == 'success' && format('| ARM64 | {0} MB | Multi-stage |', needs.build.outputs.size_arm64) || '' }}
             
             ${{ needs.build.result == 'success' && '**Base:** `scratch` (minimal attack surface)' || '' }}
             
