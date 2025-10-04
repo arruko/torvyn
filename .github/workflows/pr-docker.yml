@@ -17,7 +17,6 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
   GO_VERSION: '1.25.1'
   APP_NAME: 'torvyn'
-  PLATFORMS: 'linux/amd64,linux/arm64'
 
 jobs:
   # Job 1: Lint (fail fast - no dependencies)
@@ -154,7 +153,7 @@ jobs:
             BRANCH=${{ github.head_ref }}
             APP_HASH=${{ steps.calculate_hashes.outputs.app_hash }}
             HEALTHCHECK_HASH=${{ steps.calculate_hashes.outputs.healthcheck_hash }}
-          platforms: ${{ env.PLATFORMS }}
+          platforms: linux/amd64
           push: false
           outputs: type=oci,dest=/tmp/image.tar
           tags: ${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}
@@ -163,11 +162,9 @@ jobs:
             type=gha,scope=build
             type=gha,scope=healthcheck
             type=gha,scope=final-amd64
-            type=gha,scope=final-arm64
           cache-to: |
             type=gha,mode=max,scope=deps
             type=gha,mode=max,scope=final-amd64
-            type=gha,mode=max,scope=final-arm64
 
       # Load AMD64 for testing
       - name: Load AMD64 image for testing
@@ -638,7 +635,7 @@ jobs:
             ${{ needs.build.result == 'success' && (needs.test.result == 'success' && needs.trivy.result == 'success' && needs.dockle.result == 'success' && needs.grype.result == 'success' && needs.sbom.result == 'success' && '**Status:** ✅ All checks passed - Ready to merge!' || '**Status:** ⚠️ Build succeeded but some checks failed') || '**Status:** ❌ Build failed - See logs below' }}
             
             **Image:** `${{ env.APP_NAME }}:pr-${{ github.event.pull_request.number }}`  
-            **Platforms:** `linux/amd64` `linux/arm64`  
+            **Platforms:** `linux/amd64`  
             **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})  
             **Branch:** `${{ github.head_ref }}` → `${{ github.base_ref }}`
             
