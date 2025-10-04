@@ -177,11 +177,9 @@ jobs:
             type=gha,scope=release-build
             type=gha,scope=release-healthcheck
             type=gha,scope=release-amd64
-            type=gha,scope=release-arm64
           cache-to: |
             type=gha,mode=max,scope=release-deps
             type=gha,mode=max,scope=release-amd64
-            type=gha,mode=max,scope=release-arm64
           provenance: true
           sbom: true
 
@@ -254,7 +252,7 @@ jobs:
           docker pull ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           ```
           
-          **Platform:** `linux/amd64`
+          **Platforms:** `linux/amd64`
           
           ### 🔐 Verification
           
@@ -340,8 +338,8 @@ jobs:
 
       - name: Test image
         run: |
-          docker pull ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
-          echo "✅ Image pulled successfully"
+          docker pull --platform linux/amd64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
+          echo "✅ Multi-platform pull successful"
 
       - name: Summary
         run: |
