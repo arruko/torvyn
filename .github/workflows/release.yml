@@ -278,7 +278,7 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           name: ${{ steps.vars.outputs.tag }}
           body_path: release-notes.md
@@ -287,6 +287,8 @@ jobs:
           files: |
             sbom-${{ steps.vars.outputs.version }}.spdx.json
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: ${{ !contains(steps.vars.outputs.version, '-') }}
 
       - name: Summary
         if: always()
@@ -334,7 +336,7 @@ jobs:
             ${{ env.IMAGE_NAME }}@${{ needs.release.outputs.digest }}
           echo "✅ Attestation verified"
 
-      - name: Test images
+      - name: Test image
         run: |
           docker pull --platform linux/amd64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
           echo "✅ Multi-platform pull successful"
