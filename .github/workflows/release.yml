@@ -19,7 +19,7 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
   GO_VERSION: '1.25.1'
   APP_NAME: 'torvyn'
-  PLATFORMS: 'linux/amd64,linux/arm64'
+  PLATFORMS: 'linux/amd64'
 
 jobs:
   release:
@@ -177,11 +177,9 @@ jobs:
             type=gha,scope=release-build
             type=gha,scope=release-healthcheck
             type=gha,scope=release-amd64
-            type=gha,scope=release-arm64
           cache-to: |
             type=gha,mode=max,scope=release-deps
             type=gha,mode=max,scope=release-amd64
-            type=gha,mode=max,scope=release-arm64
           provenance: true
           sbom: true
 
@@ -254,7 +252,7 @@ jobs:
           docker pull ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           ```
           
-          **Platforms:** `linux/amd64`, `linux/arm64`
+          **Platforms:** `linux/amd64`
           
           ### 🔐 Verification
           
@@ -339,7 +337,6 @@ jobs:
       - name: Test images
         run: |
           docker pull --platform linux/amd64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
-          docker pull --platform linux/arm64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
           echo "✅ Multi-platform pull successful"
 
       - name: Summary
@@ -349,7 +346,7 @@ jobs:
           
           - [x] Signature verified
           - [x] SBOM attestation verified
-          - [x] AMD64 & ARM64 images pulled
+          - [x] AMD64 image pulled
           
           **Ready for production! 🎉**
           EOF
