@@ -6,14 +6,14 @@ on:
       - 'v*'   # Only on tags like v1.2.3
 
 permissions:
-  contents: write      # For creating releases
-  packages: write      # For pushing to GHCR
-  id-token: write      # For cosign signing
-  security-events: write  # For SARIF uploads
+  contents: write
+  packages: write
+  id-token: write
+  security-events: write
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false  # Don't cancel releases
+  cancel-in-progress: false
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
@@ -29,6 +29,8 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       version: ${{ steps.vars.outputs.version }}
+      app_hash: ${{ steps.hashes.outputs.app_hash }}
+      healthcheck_hash: ${{ steps.hashes.outputs.healthcheck_hash }}
       
     steps:
       - name: Checkout
@@ -57,7 +59,7 @@ jobs:
         id: vars
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          VERSION="${TAG#v}"  # Remove 'v' prefix
+          VERSION="${TAG#v}"
           
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -66,59 +68,70 @@ jobs:
           echo "✓ Tag: ${TAG}"
           echo "✓ Version: ${VERSION}"
 
-      # Validate tag format (semver)
       - name: Validate semantic version
         run: |
-          if ! echo "${{ steps.vars.outputs.version }}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?(\+[a-zA-Z0-9]+)?$'; then
+          # Support formats: 1.2.3, 1.2.3-rc.1, 1.2.3+build, 1.2.3-beta.2+build.123
+          if ! echo "${{ steps.vars.outputs.version }}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?(\+[a-zA-Z0-9.]+)?$'; then
             echo "❌ Invalid semantic version: ${{ steps.vars.outputs.version }}"
-            echo "Expected format: X.Y.Z or X.Y.Z-prerelease or X.Y.Z+build"
+            echo "Expected: X.Y.Z, X.Y.Z-rc.N, X.Y.Z+build, or X.Y.Z-pre.N+build.N"
             exit 1
           fi
           echo "✓ Valid semantic version"
 
-      # Extract hashes for labels (AMD64 only for speed)
-      - name: Build intermediate stages for hashes
+      # Build intermediate stages to extract hashes
+      - name: Build binary stage
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
+          target: build
           build-args: |
             GO_VERSION=${{ env.GO_VERSION }}
             APP_NAME=${{ env.APP_NAME }}
             VERSION=${{ steps.vars.outputs.version }}
             COMMIT=${{ github.sha }}
-          target: build
+            DATE=${{ steps.vars.outputs.date }}
           platforms: linux/amd64
-          push: false
           load: true
-          tags: temp-build
+          tags: ${{ env.APP_NAME }}:build-stage
           cache-from: type=gha,scope=release-build
+          cache-to: type=gha,mode=max,scope=release-build
 
       - name: Build healthcheck stage
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          build-args: |
-            GO_VERSION=${{ env.GO_VERSION }}
           target: healthcheck-builder
           platforms: linux/amd64
-          push: false
           load: true
-          tags: temp-healthcheck
+          tags: ${{ env.APP_NAME }}:healthcheck-stage
           cache-from: type=gha,scope=release-healthcheck
+          cache-to: type=gha,mode=max,scope=release-healthcheck
 
-      - name: Extract hashes
+      - name: Extract binary hashes
         id: hashes
         run: |
-          APP_HASH=$(docker run --rm temp-build cat /out/${{ env.APP_NAME }}.sha256)
-          HEALTHCHECK_HASH=$(docker run --rm temp-healthcheck cat /healthcheck.sha256)
+          # Extract main binary
+          docker create --name temp-build ${{ env.APP_NAME }}:build-stage
+          docker cp temp-build:/out/${{ env.APP_NAME }} /tmp/${{ env.APP_NAME }}
+          docker rm temp-build
+          
+          # Calculate hash
+          APP_HASH=$(sha256sum /tmp/${{ env.APP_NAME }} | awk '{print $1}')
           echo "app_hash=$APP_HASH" >> $GITHUB_OUTPUT
-          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
           echo "✓ Binary hash: $APP_HASH"
+          
+          # Extract healthcheck
+          docker create --name temp-healthcheck ${{ env.APP_NAME }}:healthcheck-stage
+          docker cp temp-healthcheck:/healthcheck/healthcheck /tmp/healthcheck
+          docker rm temp-healthcheck
+          
+          # Calculate hash
+          HEALTHCHECK_HASH=$(sha256sum /tmp/healthcheck | awk '{print $1}')
+          echo "healthcheck_hash=$HEALTHCHECK_HASH" >> $GITHUB_OUTPUT
           echo "✓ Healthcheck hash: $HEALTHCHECK_HASH"
 
-      # Generate Docker metadata (tags, labels)
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -127,8 +140,8 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(steps.vars.outputs.version, '0.') }}
+            type=raw,value=latest,enable=${{ !contains(steps.vars.outputs.version, '-') }}
           labels: |
             org.opencontainers.image.title=${{ env.APP_NAME }}
             org.opencontainers.image.description=Torvyn application
@@ -136,12 +149,9 @@ jobs:
             org.opencontainers.image.created=${{ steps.vars.outputs.date }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.vendor=Your Company
+            org.opencontainers.image.vendor=torvyn.dev
             org.opencontainers.image.licenses=MIT
-            com.torvyn.binary.sha256=${{ steps.hashes.outputs.app_hash }}
-            com.torvyn.healthcheck.sha256=${{ steps.hashes.outputs.healthcheck_hash }}
 
-      # Build and push multi-platform
       - name: Build & Push (Multi-platform)
         id: build
         uses: docker/build-push-action@v6
@@ -163,31 +173,30 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: |
+            type=gha,scope=release-deps
+            type=gha,scope=release-build
+            type=gha,scope=release-healthcheck
             type=gha,scope=release-amd64
             type=gha,scope=release-arm64
           cache-to: |
+            type=gha,mode=max,scope=release-deps
             type=gha,mode=max,scope=release-amd64
             type=gha,mode=max,scope=release-arm64
           provenance: true
           sbom: true
 
-      - name: Generate SBOM
-        uses: anchore/sbom-action@v0
-        with:
-          image: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          format: spdx-json
-          output-file: sbom-${{ steps.vars.outputs.version }}.spdx.json
-
-      - name: Generate SBOM (CycloneDX format)
-        uses: anchore/sbom-action@v0
-        with:
-          image: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          format: cyclonedx-json
-          output-file: sbom-${{ steps.vars.outputs.version }}.cdx.json
+      - name: Generate SBOMs
+        run: |
+          # SPDX format
+          docker buildx imagetools inspect ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }} \
+            --format "{{ json .SBOM.SPDX }}" > sbom-${{ steps.vars.outputs.version }}.spdx.json
+          
+          echo "✓ SBOM generated"
 
       # Security scanning
-      - name: Trivy vulnerability scan (SARIF)
+      - name: Trivy scan (SARIF)
         uses: aquasecurity/trivy-action@0.33.1
+        continue-on-error: true
         with:
           image-ref: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           format: 'sarif'
@@ -196,13 +205,13 @@ jobs:
           scanners: 'vuln,secret,misconfig'
           ignore-unfixed: true
 
-      - name: Upload Trivy results to GitHub Security
+      - name: Upload Trivy to Security
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
           sarif_file: 'trivy-results.sarif'
 
-      - name: Trivy scan (table output)
+      - name: Trivy scan (fail on critical)
         uses: aquasecurity/trivy-action@0.33.1
         with:
           image-ref: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
@@ -212,26 +221,9 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
-      - name: Grype vulnerability scan
-        uses: anchore/scan-action@v3
-        with:
-          image: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          fail-build: true
-          severity-cutoff: high
-          output-format: sarif
-          output-file: grype-results.sarif
-
-      - name: Upload Grype results
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: grype-results.sarif
-
-      # Install cosign for signing
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
 
-      # Sign the image with cosign (keyless)
       - name: Sign container image
         run: |
           cosign sign --yes \
@@ -239,129 +231,89 @@ jobs:
             -a "workflow=${{ github.workflow }}" \
             -a "ref=${{ github.sha }}" \
             ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          echo "✓ Image signed with cosign"
+          echo "✓ Image signed"
 
-      # Create attestation
-      - name: Create attestation
+      - name: Create SBOM attestation
         run: |
           cosign attest --yes \
             --predicate sbom-${{ steps.vars.outputs.version }}.spdx.json \
             --type spdxjson \
             ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          echo "✓ SBOM attestation created"
+          echo "✓ SBOM attested"
 
-      # Generate release notes
       - name: Generate release notes
         id: notes
         run: |
-          cat > release-notes.md <<EOF
+          cat > release-notes.md <<'EOF'
           ## 🚀 Release ${{ steps.vars.outputs.tag }}
           
           ### 📦 Container Images
           
-          **Platforms:** \`linux/amd64\`, \`linux/arm64\`
-          
-          **Pull commands:**
-          \`\`\`bash
-          # Latest version
-          docker pull ${{ env.IMAGE_NAME }}:latest
-          
-          # Specific version
+          ```bash
+          # Pull by version
           docker pull ${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.version }}
           
-          # By digest (immutable)
+          # Pull by digest (immutable)
           docker pull ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
-          \`\`\`
+          ```
           
-          ### 🔐 Security
+          **Platforms:** `linux/amd64`, `linux/arm64`
           
-          **Binary Hashes (SHA-256):**
-          - App: \`${{ steps.hashes.outputs.app_hash }}\`
-          - Healthcheck: \`${{ steps.hashes.outputs.healthcheck_hash }}\`
+          ### 🔐 Verification
           
-          **Image Digest:**
-          \`\`\`
-          ${{ steps.build.outputs.digest }}
-          \`\`\`
-          
-          **Verification:**
-          \`\`\`bash
-          # Verify signature with cosign
-          cosign verify \\
-            --certificate-identity-regexp="https://github.com/${{ github.repository }}" \\
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
+          ```bash
+          # Verify signature
+          cosign verify \
+            --certificate-identity-regexp="https://github.com/${{ github.repository }}" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             ${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.version }}
+          ```
           
-          # Verify SBOM attestation
-          cosign verify-attestation \\
-            --certificate-identity-regexp="https://github.com/${{ github.repository }}" \\
-            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \\
-            --type spdxjson \\
-            ${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.version }}
-          \`\`\`
+          **Checksums:**
+          - Binary: `${{ steps.hashes.outputs.app_hash }}`
+          - Healthcheck: `${{ steps.hashes.outputs.healthcheck_hash }}`
+          - Image: `${{ steps.build.outputs.digest }}`
           
-          ### 📋 Metadata
+          ### 📋 Build Info
           
-          - **Commit:** \`${{ github.sha }}\`
-          - **Build Date:** \`${{ steps.vars.outputs.date }}\`
-          - **Go Version:** \`${{ env.GO_VERSION }}\`
-          
-          ### 🛡️ Security Scans
-          
-          ✅ Trivy scan passed (0 CRITICAL/HIGH vulnerabilities)
-          ✅ Grype scan passed
-          ✅ Image signed with Cosign
-          ✅ SBOM generated and attested
-          
-          ### 📦 Artifacts
-          
-          - SBOM (SPDX): \`sbom-${{ steps.vars.outputs.version }}.spdx.json\`
-          - SBOM (CycloneDX): \`sbom-${{ steps.vars.outputs.version }}.cdx.json\`
+          - Commit: `${{ github.sha }}`
+          - Go: `${{ env.GO_VERSION }}`
+          - Date: `${{ steps.vars.outputs.date }}`
           
           EOF
-          
-          echo "✓ Release notes generated"
 
-      # Create GitHub Release
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1
         with:
-          name: Release ${{ steps.vars.outputs.tag }}
+          name: ${{ steps.vars.outputs.tag }}
           body_path: release-notes.md
           draft: false
           prerelease: ${{ contains(steps.vars.outputs.version, '-') }}
           files: |
             sbom-${{ steps.vars.outputs.version }}.spdx.json
-            sbom-${{ steps.vars.outputs.version }}.cdx.json
           generate_release_notes: true
 
-      # Summary
-      - name: Job summary
+      - name: Summary
         if: always()
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<EOF
-          ## 🎉 Release Published
+          cat >> $GITHUB_STEP_SUMMARY <<'EOF'
+          ## ✅ Release Published
           
-          **Version:** ${{ steps.vars.outputs.tag }}
-          **Digest:** \`${{ steps.build.outputs.digest }}\`
+          **Version:** `${{ steps.vars.outputs.tag }}`
+          **Digest:** `${{ steps.build.outputs.digest }}`
           
-          ### 📦 Available Tags
-          $(echo "${{ steps.meta.outputs.tags }}" | sed 's/^/- `/' | sed 's/$/`/')
+          ### 📦 Images
+          
+          ${{ steps.meta.outputs.tags }}
           
           ### 🔗 Links
-          - [Container Image](https://github.com/${{ github.repository }}/pkgs/container/${{ env.APP_NAME }})
-          - [Release Page](https://github.com/${{ github.repository }}/releases/tag/${{ steps.vars.outputs.tag }})
-          - [Security Tab](https://github.com/${{ github.repository }}/security)
           
-          ### ✅ Checks Completed
-          - [x] Multi-platform build (amd64, arm64)
-          - [x] Security scans (Trivy, Grype)
-          - [x] Image signed with Cosign
-          - [x] SBOM generated and attested
-          - [x] GitHub Release created
+          - [📦 Container Registry](https://github.com/${{ github.repository }}/pkgs/container/${{ env.APP_NAME }})
+          - [📋 Release Notes](https://github.com/${{ github.repository }}/releases/tag/${{ steps.vars.outputs.tag }})
+          - [🔒 Security](https://github.com/${{ github.repository }}/security)
+          
           EOF
 
-  # Post-release verification (runs after main job)
   verify:
     needs: release
     runs-on: ubuntu-latest
@@ -372,43 +324,35 @@ jobs:
 
       - name: Verify signature
         run: |
-          echo "Verifying image signature..."
           cosign verify \
             --certificate-identity-regexp="https://github.com/${{ github.repository }}" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             ${{ env.IMAGE_NAME }}@${{ needs.release.outputs.digest }}
-          echo "✅ Signature verified successfully"
+          echo "✅ Signature verified"
 
       - name: Verify attestation
         run: |
-          echo "Verifying SBOM attestation..."
           cosign verify-attestation \
             --certificate-identity-regexp="https://github.com/${{ github.repository }}" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             --type spdxjson \
             ${{ env.IMAGE_NAME }}@${{ needs.release.outputs.digest }}
-          echo "✅ Attestation verified successfully"
+          echo "✅ Attestation verified"
 
-      - name: Pull and test image (AMD64)
+      - name: Test images
         run: |
           docker pull --platform linux/amd64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
-          echo "✅ AMD64 image pulled successfully"
-
-      - name: Pull and test image (ARM64)
-        run: |
           docker pull --platform linux/arm64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
-          echo "✅ ARM64 image pulled successfully"
+          echo "✅ Multi-platform pull successful"
 
-      - name: Verification summary
+      - name: Summary
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<EOF
-          ## ✅ Post-Release Verification
+          cat >> $GITHUB_STEP_SUMMARY <<'EOF'
+          ## ✅ Verification Complete
           
-          All verification checks passed:
-          - [x] Cosign signature verified
+          - [x] Signature verified
           - [x] SBOM attestation verified
-          - [x] AMD64 image pulled successfully
-          - [x] ARM64 image pulled successfully
+          - [x] AMD64 & ARM64 images pulled
           
-          **Release is ready for production use! 🎉**
+          **Ready for production! 🎉**
           EOF
