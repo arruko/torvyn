@@ -183,11 +183,19 @@ jobs:
           sbom: true
 
       - name: Attest build provenance
+        if: github.event.repository.visibility == 'public'
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+
+      - name: Provenance info (private repo)
+        if: github.event.repository.visibility != 'public'
+        run: |
+          echo "ℹ️ Build provenance attestation skipped"
+          echo "Reason: GitHub attestations are only available for public repositories"
+          echo "Alternative: Using Cosign signatures and SBOM attestations"
 
       - name: Generate SBOMs
         run: |
@@ -304,19 +312,21 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<'EOF'
+          PROVENANCE_STATUS="${{ github.event.repository.visibility == 'public' && '✅ Build provenance (GitHub native)' || 'ℹ️ Build provenance (skipped - private repo)' }}"
+          
+          cat >> $GITHUB_STEP_SUMMARY <<EOF
           ## ✅ Release Published
           
-          **Version:** `${{ steps.vars.outputs.tag }}`
-          **Digest:** `${{ steps.build.outputs.digest }}`
+          **Version:** \`${{ steps.vars.outputs.tag }}\`
+          **Digest:** \`${{ steps.build.outputs.digest }}\`
           
           ### 📦 Images
           
           ${{ steps.meta.outputs.tags }}
-
+          
           ### 🔐 Attestations
           
-          - ✅ Build provenance (GitHub native)
+          - ${PROVENANCE_STATUS}
           - ✅ Container signature (Cosign)
           - ✅ SBOM attestation (SPDX)
           
@@ -364,11 +374,19 @@ jobs:
           echo "✅ Attestation verified"
 
       - name: Verify build provenance
+        if: github.event.repository.visibility == 'public'
         uses: actions/attest-verify@v1
         with:
           subject-name: ${{ env.IMAGE_NAME }}
           subject-digest: ${{ needs.release.outputs.digest }}
           attestation-repo: ${{ github.repository }}
+
+      - name: Provenance verification info (private repo)
+        if: github.event.repository.visibility != 'public'
+        run: |
+          echo "ℹ️ Build provenance verification skipped"
+          echo "Reason: Repository is private"
+          echo "✅ Using Cosign signature and SBOM attestation verification instead"
 
       - name: Test image pull
         run: |
@@ -379,18 +397,20 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          cat >> $GITHUB_STEP_SUMMARY <<'EOF'
+          PROVENANCE_CHECK="${{ github.event.repository.visibility == 'public' && '- [x] Build provenance verified (GitHub)' || '- [ ] Build provenance (skipped - private repo)' }}"
+          
+          cat >> $GITHUB_STEP_SUMMARY <<EOF
           ## 🔐 Verification Results
           
-          **Image:** `${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}`
-          **Digest:** `${{ needs.release.outputs.digest }}`
+          **Image:** \`${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}\`
+          **Digest:** \`${{ needs.release.outputs.digest }}\`
           
           ### ✅ All Checks Passed
           
           - [x] Container signature verified (Cosign)
           - [x] SBOM attestation verified (SPDX)
-          - [x] Build provenance verified (GitHub)
+          ${PROVENANCE_CHECK}
           - [x] Image pulled and inspected
           
-          **Ready for production! 🎉**
+          **🎉 Ready for production!**
           EOF
