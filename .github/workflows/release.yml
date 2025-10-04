@@ -19,7 +19,7 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
   GO_VERSION: '1.25.1'
   APP_NAME: 'torvyn'
-  PLATFORMS: 'linux/amd64,linux/arm64'
+  PLATFORMS: 'linux/amd64'
 
 jobs:
   release:
@@ -254,7 +254,7 @@ jobs:
           docker pull ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           ```
           
-          **Platforms:** `linux/amd64`, `linux/arm64`
+          **Platform:** `linux/amd64`
           
           ### 🔐 Verification
           
@@ -280,7 +280,7 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           name: ${{ steps.vars.outputs.tag }}
           body_path: release-notes.md
@@ -289,6 +289,8 @@ jobs:
           files: |
             sbom-${{ steps.vars.outputs.version }}.spdx.json
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: ${{ !contains(steps.vars.outputs.version, '-') }}
 
       - name: Summary
         if: always()
@@ -336,11 +338,10 @@ jobs:
             ${{ env.IMAGE_NAME }}@${{ needs.release.outputs.digest }}
           echo "✅ Attestation verified"
 
-      - name: Test images
+      - name: Test image
         run: |
-          docker pull --platform linux/amd64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
-          docker pull --platform linux/arm64 ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
-          echo "✅ Multi-platform pull successful"
+          docker pull ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.version }}
+          echo "✅ Image pulled successfully"
 
       - name: Summary
         run: |
@@ -349,7 +350,7 @@ jobs:
           
           - [x] Signature verified
           - [x] SBOM attestation verified
-          - [x] AMD64 & ARM64 images pulled
+          - [x] AMD64 image pulled
           
           **Ready for production! 🎉**
           EOF
